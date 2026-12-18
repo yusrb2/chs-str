@@ -519,3 +519,379 @@ task count_utf8_chars(s: SLICE) -> NUMBER:
         if not (call is_utf8_cont([b])):
             count += 1
     return [count]
+
+# Check whether `s` is empty or contains only ASCII whitespace.
+# @pure
+# @param  s  SLICE  Input string view.
+# @return FLAG `true` when `s` is empty or whitespace-only.
+task is_blank(s: SLICE) -> FLAG:
+    if [s] is empty:
+        return true
+    s_txt: TEXT = "[s]"
+    trimmed: TEXT = trim [s_txt]
+    return [trimmed] is empty
+
+# Count non-overlapping occurrences of `needle` in `s`.
+# @pure
+# @param  s       SLICE  Haystack string view.
+# @param  needle  SLICE  Substring to count.
+# @return NUMBER Number of occurrences (0 if `needle` is empty or absent).
+task count_occurrences(s: SLICE, needle: SLICE) -> NUMBER:
+    if [needle] is empty or [s] is empty:
+        return 0
+    if not ([s] contains [needle]):
+        return 0
+    s_txt: TEXT = "[s]"
+    n_txt: TEXT = "[needle]"
+    parts: LIST<TEXT> = split [s_txt] by [n_txt]
+    return (count of [parts]) - 1
+
+# Compare two string slices ignoring ASCII case.
+# @pure
+# @param  a  SLICE  First string view.
+# @param  b  SLICE  Second string view.
+# @return FLAG `true` when ASCII-lowercased slices are equal.
+task equals_ignore_ascii_case(a: SLICE, b: SLICE) -> FLAG:
+    a_lo: TEXT = call to_ascii_lower([a])
+    b_lo: TEXT = call to_ascii_lower([b])
+    return [a_lo] == [b_lo]
+
+# Split `s` on the last occurrence of `sep`, returning a result map (`found`, `left`, `right`).
+# @pure
+# @param  s    SLICE  Input string view.
+# @param  sep  SLICE  Delimiter to search for from the right.
+# @return MAP<TEXT, TEXT> Map with keys `found` ("1"/"0"), `left`, and `right`.
+task rsplit_once(s: SLICE, sep: SLICE) -> MAP<TEXT, TEXT>:
+    mut res: map of TEXT
+    idx: NUMBER = call last_index_of([s], [sep])
+    if [idx] < 0:
+        set res["found"] = "0"
+        set res["left"] = "[s]"
+        set res["right"] = ""
+        return [res]
+    s_len: NUMBER = count of [s]
+    sep_len: NUMBER = count of [sep]
+    set res["found"] = "1"
+    set res["left"] = call slice([s], 0, [idx])
+    set res["right"] = call slice([s], [idx] + [sep_len], [s_len])
+    return [res]
+
+# Split `s` by a multi-character delimiter string `sep`.
+# @pure
+# @param  s    SLICE  Input string view.
+# @param  sep  SLICE  Delimiter substring.
+# @return LIST<TEXT> List of split segments.
+task split_str(s: SLICE, sep: SLICE) -> LIST<TEXT>:
+    return call split_char([s], [sep])
+
+# Split `s` by runs of ASCII whitespace, omitting empty segments.
+# @pure
+# @param  s  SLICE  Input string view.
+# @return LIST<TEXT> List of non-empty whitespace-delimited tokens.
+task split_whitespace(s: SLICE) -> LIST<TEXT>:
+    mut out: LIST<TEXT> = []
+    if [s] is empty:
+        return [out]
+    s_txt: TEXT = "[s]"
+    bytes: LIST<TEXT> = split [s_txt] by ""
+    total: NUMBER = count of [bytes]
+    mut cur: LIST<TEXT> = []
+    mut i: NUMBER = 0
+    repeat [total] times:
+        get [bytes][i] or "" -> [ch]
+        i += 1
+        if not (call is_ascii_ws([ch])):
+            add [ch] to [cur]
+            skip
+        if count of [cur] > 0:
+            add join [cur] with "" to [out]
+            empty_cur: LIST<TEXT> = []
+            cur = [empty_cur]
+    if count of [cur] > 0:
+        add join [cur] with "" to [out]
+    return [out]
+
+# Replace at most `max_count` occurrences of `old_sub` in `s` with `new_sub`.
+# @pure
+# @param  s          SLICE   Input string view.
+# @param  old_sub    SLICE   Substring to replace.
+# @param  new_sub    SLICE   Replacement string.
+# @param  max_count  NUMBER  Maximum number of replacements (>= 0).
+# @return TEXT String with up to `max_count` replacements applied.
+task replace_n(s: SLICE, old_sub: SLICE, new_sub: SLICE, max_count: NUMBER) -> TEXT:
+    if [max_count] <= 0 or [old_sub] is empty or not ([s] contains [old_sub]):
+        return "[s]"
+    s_txt: TEXT = "[s]"
+    old_txt: TEXT = "[old_sub]"
+    new_txt: TEXT = "[new_sub]"
+    parts: LIST<TEXT> = split [s_txt] by [old_txt]
+    n: NUMBER = count of [parts]
+    if [n] <= 1:
+        return "[s]"
+    mut out: LIST<TEXT> = []
+    get [parts][0] or "" -> [p0]
+    add [p0] to [out]
+    mut i: NUMBER = 1
+    mut replaced: NUMBER = 0
+    rem: NUMBER = [n] - 1
+    repeat [rem] times:
+        get [parts][i] or "" -> [seg]
+        if [replaced] < [max_count]:
+            add [new_txt] to [out]
+            replaced += 1
+        else:
+            add [old_txt] to [out]
+        add [seg] to [out]
+        i += 1
+    return join [out] with ""
+
+# Repeat `s` `n` times.
+# @pure
+# @param  s  SLICE   String view to repeat.
+# @param  n  NUMBER  Repetition count (<= 0 returns `""`).
+# @return TEXT Repeated string.
+task repeat_str(s: SLICE, n: NUMBER) -> TEXT:
+    if [n] <= 0 or [s] is empty:
+        return ""
+    s_txt: TEXT = "[s]"
+    mut out: LIST<TEXT> = []
+    repeat [n] times:
+        add [s_txt] to [out]
+    return join [out] with ""
+
+# Pad `s` on the left with `ch` until byte length reaches at least `width`.
+# @pure
+# @param  s      SLICE   Input string view.
+# @param  width  NUMBER  Target minimum byte width.
+# @param  ch     SLICE   Padding unit (defaults to `" "` if empty).
+# @return TEXT Left-padded string.
+task pad_left(s: SLICE, width: NUMBER, ch: SLICE) -> TEXT:
+    s_len: NUMBER = count of [s]
+    if [s_len] >= [width]:
+        return "[s]"
+    mut pad_unit: TEXT = "[ch]"
+    if [pad_unit] is empty:
+        pad_unit = " "
+    pad: TEXT = call repeat_str([pad_unit], [width] - [s_len])
+    return "[pad][s]"
+
+# Pad `s` on the right with `ch` until byte length reaches at least `width`.
+# @pure
+# @param  s      SLICE   Input string view.
+# @param  width  NUMBER  Target minimum byte width.
+# @param  ch     SLICE   Padding unit (defaults to `" "` if empty).
+# @return TEXT Right-padded string.
+task pad_right(s: SLICE, width: NUMBER, ch: SLICE) -> TEXT:
+    s_len: NUMBER = count of [s]
+    if [s_len] >= [width]:
+        return "[s]"
+    mut pad_unit: TEXT = "[ch]"
+    if [pad_unit] is empty:
+        pad_unit = " "
+    pad: TEXT = call repeat_str([pad_unit], [width] - [s_len])
+    return "[s][pad]"
+
+# Truncate `s` to at most `max_bytes` bytes without splitting a UTF-8 character.
+# @pure
+# @param  s          SLICE   Input UTF-8 string view.
+# @param  max_bytes  NUMBER  Maximum byte length (>= 0).
+# @return TEXT Valid UTF-8 prefix fitting within `max_bytes` bytes.
+task truncate_bytes(s: SLICE, max_bytes: NUMBER) -> TEXT:
+    if [max_bytes] <= 0 or [s] is empty:
+        return ""
+    total: NUMBER = count of [s]
+    if [total] <= [max_bytes]:
+        return "[s]"
+    s_txt: TEXT = "[s]"
+    bytes: LIST<TEXT> = split [s_txt] by ""
+    mut end_idx: NUMBER = [max_bytes]
+    repeat 4 times:
+        if [end_idx] <= 0:
+            break
+        get [bytes][end_idx] or "" -> [b]
+        if not (call is_utf8_cont([b])):
+            break
+        end_idx = [end_idx] - 1
+    return call slice([s], 0, [end_idx])
+
+# Escape `\`, `"`, `\n`, `\r`, and `\t` into printable ASCII escape sequences.
+# @pure
+# @param  s  SLICE  Input string view.
+# @return TEXT Escaped string suitable for logs or diagnostics.
+task escape_ascii(s: SLICE) -> TEXT:
+    s_txt: TEXT = "[s]"
+    s1: TEXT = replace "\\" with "\\\\" in [s_txt]
+    s2: TEXT = replace "\"" with "\\\"" in [s1]
+    s3: TEXT = replace "\n" with "\\n" in [s2]
+    s4: TEXT = replace "\r" with "\\r" in [s3]
+    return replace "\t" with "\\t" in [s4]
+
+# Format an integer `n` as a base-10 string.
+# @pure
+# @param  n  NUMBER  Numeric value (truncated toward zero).
+# @return TEXT Base-10 integer text.
+task int_to_str(n: NUMBER) -> TEXT:
+    parts: LIST<TEXT> = split "[n]" by "."
+    get [parts][0] or "0" -> [head]
+    return [head]
+
+# Format a floating-point number `x` with `precision` decimal digits (0..12).
+# @pure
+# @param  x          NUMBER  Numeric value.
+# @param  precision  NUMBER  Number of digits after the decimal point (0..12).
+# @return TEXT Formatted decimal string.
+task float_to_str(x: NUMBER, precision: NUMBER) -> TEXT:
+    mut p: NUMBER = [precision]
+    if [p] < 0:
+        p = 0
+    if [p] > 12:
+        p = 12
+    mut scale: NUMBER = 1
+    repeat [p] times:
+        scale = [scale] * 10
+    mut sign_prefix: TEXT = ""
+    mut ax: NUMBER = [x]
+    if [ax] < 0:
+        sign_prefix = "-"
+        ax = 0 - [ax]
+    scaled_raw: NUMBER = ([ax] * [scale]) + 0.5
+    scaled_txt: TEXT = call int_to_str([scaled_raw])
+    to number [scaled_txt] -> [scaled] or:
+        return "[x]"
+    frac: NUMBER = [scaled] % [scale]
+    whole: NUMBER = ([scaled] - [frac]) / [scale]
+    if [p] is 0:
+        return "[sign_prefix][whole]"
+    frac_padded: TEXT = call pad_left("[frac]", [p], "0")
+    return "[sign_prefix][whole].[frac_padded]"
+
+# Decode a single digit character in base `2..36`, returning -1 if invalid.
+# @pure
+# @param  ch    TEXT    Single ASCII character.
+# @param  base  NUMBER  Radix (2..36).
+# @return NUMBER Digit value (0..base-1), or -1 if out of range.
+task radix_digit_val(ch: TEXT, base: NUMBER) -> NUMBER:
+    digits: TEXT = "0123456789abcdefghijklmnopqrstuvwxyz"
+    lc: TEXT = lower [ch]
+    if [lc] is empty or not ([digits] contains [lc]):
+        return -1
+    parts: LIST<TEXT> = split [digits] by [lc]
+    get [parts][0] or "" -> [head]
+    head_sv: SLICE = [head]
+    val: NUMBER = count of [head_sv]
+    if [val] >= [base]:
+        return -1
+    return [val]
+
+# Parse an integer string in base `2..36` with explicit syntax and overflow checks.
+# @pure
+# @param  s     SLICE   Input string view.
+# @param  base  NUMBER  Radix between 2 and 36.
+# @return MAP<TEXT, TEXT> Result map with `ok`, `status`, `value`, and `error`.
+task parse_int_radix(s: SLICE, base: NUMBER) -> MAP<TEXT, TEXT>:
+    if [base] < 2 or [base] > 36:
+        return call make_parse_result("0", "INVALID_SYNTAX", "", "Invalid radix `[base]` (must be 2..36)")
+    s_txt: TEXT = "[s]"
+    clean: TEXT = trim [s_txt]
+    if [clean] is empty:
+        return call make_parse_result("0", "EMPTY", "", "Empty input cannot be parsed as integer")
+    if [base] is 10:
+        return call parse_int([clean])
+    mut neg: FLAG = false
+    mut body: TEXT = [clean]
+    if [body] starts with "-":
+        neg = true
+        body = call strip_prefix([body], "-")
+    else:
+        body = call strip_prefix([body], "+")
+    if [body] is empty:
+        return call make_parse_result("0", "INVALID_SYNTAX", "", "Missing digits after sign")
+    bytes: LIST<TEXT> = split [body] by ""
+    total: NUMBER = count of [bytes]
+    mut acc: NUMBER = 0
+    mut i: NUMBER = 0
+    repeat [total] times:
+        get [bytes][i] or "" -> [ch]
+        d: NUMBER = call radix_digit_val([ch], [base])
+        if [d] < 0:
+            return call make_parse_result("0", "INVALID_SYNTAX", "", "Invalid base-[base] digit `[ch]`")
+        if [acc] > (9007199254740991 - [d]) / [base]:
+            return call make_parse_result("0", "OVERFLOW", "", "Integer overflow for base-[base] input `[clean]`")
+        acc = ([acc] * [base]) + [d]
+        i += 1
+    if [neg]:
+        acc = 0 - [acc]
+    return call make_parse_result("1", "OK", "[acc]", "")
+
+# Parse a boolean string (`true`/`false`/`1`/`0`, case-insensitive ASCII).
+# @pure
+# @param  s  SLICE  Input string view.
+# @return MAP<TEXT, TEXT> Result map with `ok`, `status`, `value` ("true"/"false"), and `error`.
+task parse_bool(s: SLICE) -> MAP<TEXT, TEXT>:
+    s_txt: TEXT = "[s]"
+    clean: TEXT = trim [s_txt] |> lower
+    if [clean] is empty:
+        return call make_parse_result("0", "EMPTY", "", "Empty input cannot be parsed as boolean")
+    if [clean] == "true" or [clean] == "1":
+        return call make_parse_result("1", "OK", "true", "")
+    if [clean] == "false" or [clean] == "0":
+        return call make_parse_result("1", "OK", "false", "")
+    return call make_parse_result("0", "INVALID_SYNTAX", "", "Invalid boolean literal `[clean]`")
+
+# Check whether all bytes in `s` are 7-bit ASCII (0x00..0x7F).
+# @pure
+# @param  s  SLICE  Input string view.
+# @return FLAG `true` when `s` contains only ASCII bytes.
+task is_ascii(s: SLICE) -> FLAG:
+    if [s] is empty:
+        return true
+    s_txt: TEXT = "[s]"
+    bytes: LIST<TEXT> = split [s_txt] by ""
+    each b in [bytes]:
+        if call utf8_seq_len([b]) != 1:
+            return false
+    return true
+
+# Check whether `ch` is a single ASCII decimal digit (`0`-`9`).
+# @pure
+# @param  ch  SLICE  Single-character string view.
+# @return FLAG `true` if `ch` is `0`..`9`.
+task is_ascii_digit(ch: SLICE) -> FLAG:
+    if count of [ch] != 1:
+        return false
+    return "0123456789" contains [ch]
+
+# Check whether `ch` is a single ASCII letter (`A`-`Z`, `a`-`z`).
+# @pure
+# @param  ch  SLICE  Single-character string view.
+# @return FLAG `true` if `ch` is an ASCII letter.
+task is_ascii_alpha(ch: SLICE) -> FLAG:
+    if count of [ch] != 1:
+        return false
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" contains [ch]
+
+# Check whether `ch` is a single ASCII alphanumeric character.
+# @pure
+# @param  ch  SLICE  Single-character string view.
+# @return FLAG `true` if `ch` is `0`-`9`, `A`-`Z`, or `a`-`z`.
+task is_ascii_alnum(ch: SLICE) -> FLAG:
+    return call is_ascii_digit([ch]) or call is_ascii_alpha([ch])
+
+# Check whether `ch` is a single ASCII whitespace character.
+# @pure
+# @param  ch  SLICE  Single-character string view.
+# @return FLAG `true` if `ch` is space, tab, newline, or carriage return.
+task is_ascii_whitespace(ch: SLICE) -> FLAG:
+    if count of [ch] != 1:
+        return false
+    ch_txt: TEXT = "[ch]"
+    return call is_ascii_ws([ch_txt])
+
+# Check whether `ch` is a single ASCII hexadecimal digit (`0`-`9`, `a`-`f`, `A`-`F`).
+# @pure
+# @param  ch  SLICE  Single-character string view.
+# @return FLAG `true` if `ch` is a valid hex digit.
+task is_ascii_hex_digit(ch: SLICE) -> FLAG:
+    if count of [ch] != 1:
+        return false
+    return "0123456789abcdefABCDEF" contains [ch]

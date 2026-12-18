@@ -93,3 +93,78 @@ test "utf8 validation and code point counting":
     assert not call is_valid_utf8([bad_cont])
     assert not call is_valid_utf8([bad_4])
     assert call count_utf8_chars([bad_trunc]) is -1
+
+test "blank, occurrences, case-insensitive, and rsplit_once":
+    assert call is_blank("")
+    assert call is_blank("  \t\r\n ")
+    assert not call is_blank("  a ")
+    assert call count_occurrences("banana", "na") is 2
+    assert call count_occurrences("aaaa", "aa") is 2
+    assert call count_occurrences("abc", "") is 0
+    assert call equals_ignore_ascii_case("ChAnT-LaNg", "chant-lang")
+    assert not call equals_ignore_ascii_case("chant", "rust")
+    rs: MAP<TEXT, TEXT> = call rsplit_once("a/b/c", "/")
+    get [rs]["found"] or "0" -> [rf]
+    get [rs]["left"] or "" -> [rl]
+    get [rs]["right"] or "" -> [rr]
+    assert [rf] == "1"
+    assert [rl] == "a/b"
+    assert [rr] == "c"
+    ws: LIST<TEXT> = call split_whitespace("  satu\t dua \r\n tiga  ")
+    assert count of [ws] is 3
+    get [ws][1] or "" -> [ws1]
+    assert [ws1] == "dua"
+    sp_multi: LIST<TEXT> = call split_str("a::b::c", "::")
+    assert count of [sp_multi] is 3
+
+test "replace_n, repeat_str, padding, truncate_bytes, and formatting":
+    assert call replace_n("x-x-x-x", "x", "y", 2) == "y-y-x-x"
+    assert call replace_n("x-x", "x", "y", 0) == "x-x"
+    assert call repeat_str("ab", 3) == "ababab"
+    assert call repeat_str("ab", 0) == ""
+    assert call pad_left("42", 5, "0") == "00042"
+    assert call pad_right("hi", 5, ".") == "hi..."
+    # "café" is 5 bytes (c a f C3 A9); truncating to 4 bytes must drop partial 'é' -> "caf" (3 bytes)
+    t4: TEXT = call truncate_bytes("café", 4)
+    assert [t4] == "caf"
+    assert call is_valid_utf8([t4])
+    # "🚀" is 4 bytes; truncating to 3 bytes yields ""
+    assert call truncate_bytes("🚀", 3) == ""
+    assert call truncate_bytes("🚀a", 4) == "🚀"
+    assert call escape_ascii("a\nb\t\"c\"\\d") == "a\\nb\\t\\\"c\\\"\\\\d"
+    assert call int_to_str(-42) == "-42"
+    assert call float_to_str(3.14159, 2) == "3.14"
+    assert call float_to_str(-2.5, 3) == "-2.500"
+
+test "parse_int_radix, parse_float scientific, parse_bool, and ascii predicates":
+    b2: MAP<TEXT, TEXT> = call parse_int_radix("10110", 2)
+    assert call parse_status([b2]) is ParseStatus.OK
+    get [b2]["value"] or "" -> [b2v]
+    assert [b2v] == "22"
+    b16: MAP<TEXT, TEXT> = call parse_int_radix("  -ff ", 16)
+    assert call parse_status([b16]) is ParseStatus.OK
+    get [b16]["value"] or "" -> [b16v]
+    assert [b16v] == "-255"
+    b16_ov: MAP<TEXT, TEXT> = call parse_int_radix("ffffffffffffffff", 16)
+    assert call parse_status([b16_ov]) is ParseStatus.OVERFLOW
+    f_sci: MAP<TEXT, TEXT> = call parse_float("1.5e2")
+    assert call parse_status([f_sci]) is ParseStatus.OK
+    get [f_sci]["value"] or "" -> [fsv]
+    assert [fsv] == "150"
+    pb1: MAP<TEXT, TEXT> = call parse_bool(" TRUE ")
+    assert call parse_status([pb1]) is ParseStatus.OK
+    get [pb1]["value"] or "" -> [pb1v]
+    assert [pb1v] == "true"
+    pb0: MAP<TEXT, TEXT> = call parse_bool("0")
+    get [pb0]["value"] or "" -> [pb0v]
+    assert [pb0v] == "false"
+    pbad: MAP<TEXT, TEXT> = call parse_bool("yes")
+    assert call parse_status([pbad]) is ParseStatus.INVALID_SYNTAX
+    assert call is_ascii("abc123")
+    assert not call is_ascii("café")
+    assert call is_ascii_digit("7")
+    assert call is_ascii_alpha("Z")
+    assert call is_ascii_alnum("9")
+    assert call is_ascii_whitespace("\t")
+    assert call is_ascii_hex_digit("F")
+    assert not call is_ascii_hex_digit("G")

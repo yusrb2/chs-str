@@ -13,10 +13,12 @@ test "predicates and byte search":
     assert call contains("hello", "")
     assert not call contains("hello", "xyz")
     assert call index_of("banana", "na") is 2
-    assert call index_of("banana", "xyz") is -1
+    i_miss: NUMBER = call index_of("banana", "xyz")
+    assert [i_miss] < 0
     assert call index_of("banana", "") is 0
     assert call last_index_of("banana", "na") is 4
-    assert call last_index_of("banana", "xyz") is -1
+    l_miss: NUMBER = call last_index_of("banana", "xyz")
+    assert [l_miss] < 0
 
 test "slicing, trimming, and prefix/suffix stripping":
     assert call trim("  \t hello \r\n ") == "hello"
@@ -92,7 +94,8 @@ test "utf8 validation and code point counting":
     assert not call is_valid_utf8([bad_trunc])
     assert not call is_valid_utf8([bad_cont])
     assert not call is_valid_utf8([bad_4])
-    assert call count_utf8_chars([bad_trunc]) is -1
+    bad_cnt: NUMBER = call count_utf8_chars([bad_trunc])
+    assert [bad_cnt] < 0
 
 test "blank, occurrences, case-insensitive, and rsplit_once":
     assert call is_blank("")

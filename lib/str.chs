@@ -3,7 +3,11 @@
 # All functions in this module are strictly pure (`# @pure`) and operate
 # on `SLICE` views where possible to avoid unnecessary string copies.
 
+import "std/io"
+import "std/utf8"
+
 # Parse status codes for integer and floating-point string conversions.
+#[derive(Debug, Eq, Clone)]
 enum ParseStatus:
     OK
     EMPTY
@@ -180,6 +184,7 @@ task trim_chars(s: SLICE, chars: SLICE) -> TEXT:
 # @param  start  NUMBER  Inclusive start byte index.
 # @param  end    NUMBER  Exclusive end byte index.
 # @return TEXT Extracted substring, or `""` when range is empty or invalid.
+#[allow(W014)]
 task slice(s: SLICE, start: NUMBER, end: NUMBER) -> TEXT:
     total: NUMBER = count of [s]
     mut lo: NUMBER = [start]
@@ -895,3 +900,198 @@ task is_ascii_hex_digit(ch: SLICE) -> FLAG:
     if count of [ch] != 1:
         return false
     return "0123456789abcdefABCDEF" contains [ch]
+
+# -----------------------------------------------------------------------------
+# Modern Chant Idioms: StrErr, Zero-Copy Views, std/utf8, & BufWriter Streaming
+# -----------------------------------------------------------------------------
+
+# Explicit string/UTF-8 error domain for Result<T, StrErr> propagation.
+#[derive(Debug, Eq, Clone)]
+enum StrErr:
+    BufferTooSmall
+    InvalidUtf8
+    InvalidCharBoundary
+    OutOfBounds
+    ParseIntError
+
+# Static contract for zero-vtable streaming string writers.
+contract StrWriter:
+    task write_slice(s: SLICE) -> Result<(), StrErr>
+
+# Validate UTF-8 and slice `s[start..end]` without splitting multi-byte codepoints.
+# @pure
+# @param  s      SLICE   Input UTF-8 slice.
+# @param  start  NUMBER  Start byte offset.
+# @param  end    NUMBER  End byte offset.
+# @return Result<SLICE, StrErr> Checked zero-copy slice or StrErr.InvalidCharBoundary.
+task slice_utf8(s: SLICE, start: NUMBER, end: NUMBER) -> Result<SLICE, StrErr>:
+    sub: SLICE = call utf8_slice_checked([s], [start], [end]).map_err(StrErr.InvalidCharBoundary)?
+    return Ok([sub])
+
+# Return a zero-copy trimmed `SLICE` view of `s` (ASCII whitespace) with 0 allocations.
+# @pure
+# @param  s  SLICE  Input string view.
+# @return SLICE Trimmed slice view pointing directly into `s`.
+#[inline]
+#[allow(W014)]
+task trim_view(s: SLICE) -> SLICE:
+    n: count of [s]
+    mut lo: 0
+    repeat [n] times:
+        b: [s][lo..lo + 1]
+        if [b] != " " and [b] != "\t" and [b] != "\n" and [b] != "\r":
+            break
+        lo += 1
+    mut hi: [n]
+    rem: [hi] - [lo]
+    repeat [rem] times:
+        b: [s][hi - 1..hi]
+        if [b] != " " and [b] != "\t" and [b] != "\n" and [b] != "\r":
+            break
+        hi = [hi] - 1
+    return [s][lo..hi]
+
+# Fast-path 4-byte chunked single-byte search over a zero-copy `SLICE`.
+# Returns byte offset >= 0, or -1 if not found (0 allocations).
+# @pure
+# @param  s        SLICE  Haystack slice view.
+# @param  byte_ch  SLICE  1-byte needle slice.
+# @return NUMBER Byte offset of first match, or -1.
+#[inline]
+#[allow(W014)]
+task find_byte_fast(s: SLICE, byte_ch: SLICE) -> NUMBER:
+    if count of [byte_ch] != 1:
+        return -1
+    n: count of [s]
+    mut p: 0
+    tail_rem: [n] % 4
+    chunks: ([n] - [tail_rem]) / 4
+    repeat [chunks] times:
+        if [s][p..p + 1] == [byte_ch]:
+            return [p]
+        if [s][p + 1..p + 2] == [byte_ch]:
+            return [p] + 1
+        if [s][p + 2..p + 3] == [byte_ch]:
+            return [p] + 2
+        if [s][p + 3..p + 4] == [byte_ch]:
+            return [p] + 3
+        p += 4
+    repeat [tail_rem] times:
+        if [s][p..p + 1] == [byte_ch]:
+            return [p]
+        p += 1
+    return -1
+
+# Append replaced text to `prefix` without `stdio`.
+# @pure
+# @param  src     SLICE  Input slice.
+# @param  from_s  SLICE  Substring to replace.
+# @param  to_s    SLICE  Replacement substring.
+# @param  prefix  TEXT   Existing prefix buffer.
+# @return Result<TEXT, StrErr> Combined string or StrErr.OutOfBounds.
+task replace_into(src: SLICE, from_s: SLICE, to_s: SLICE, prefix: TEXT) -> Result<TEXT, StrErr>:
+    if [from_s] is empty:
+        return Err(StrErr.OutOfBounds)
+    res: TEXT = call replace([src], [from_s], [to_s])
+    return Ok("[prefix][res]")
+
+# Join `parts` with `sep` and append to `prefix` without `stdio`.
+# @pure
+# @param  parts   LIST<TEXT>  Input parts.
+# @param  sep     SLICE       Separator slice.
+# @param  prefix  TEXT        Existing prefix buffer.
+# @return Result<TEXT, StrErr> Combined joined string.
+task join_into(parts: LIST<TEXT>, sep: SLICE, prefix: TEXT) -> Result<TEXT, StrErr>:
+    res: TEXT = call join([parts], [sep])
+    return Ok("[prefix][res]")
+
+# Convert `src` to ASCII lowercase and append to `prefix` without `stdio`.
+# @pure
+# @param  src     SLICE  Input slice.
+# @param  prefix  TEXT   Existing prefix buffer.
+# @return Result<TEXT, StrErr> Combined lowercase string.
+task to_lower_ascii_into(src: SLICE, prefix: TEXT) -> Result<TEXT, StrErr>:
+    res: TEXT = call to_ascii_lower([src])
+    return Ok("[prefix][res]")
+
+# Escape HTML special characters (`&`, `<`, `>`, `"`, `'`) and append to `prefix`.
+# @pure
+# @param  src     SLICE  Untrusted input slice.
+# @param  prefix  TEXT   Existing prefix buffer.
+# @return Result<TEXT, StrErr> HTML-escaped string.
+task escape_html_into(src: SLICE, prefix: TEXT) -> Result<TEXT, StrErr>:
+    s1: TEXT = call replace([src], "&", "&amp;")
+    s2: TEXT = call replace([s1], "<", "&lt;")
+    s3: TEXT = call replace([s2], ">", "&gt;")
+    s4: TEXT = call replace([s3], "\"", "&quot;")
+    s5: TEXT = call replace([s4], "'", "&#39;")
+    return Ok("[prefix][s5]")
+
+# Stream replaced output directly into an open `BufWriter` (`std/io`) without flushing.
+# @param  w       NUMBER  Open BufWriter handle.
+# @param  src     SLICE   Input slice.
+# @param  from_s  SLICE   Substring to replace.
+# @param  to_s    SLICE   Replacement substring.
+# @return Result<(), StrErr> Ok(()) or StrErr.BufferTooSmall / StrErr.OutOfBounds.
+task write_replaced(w: NUMBER, src: SLICE, from_s: SLICE, to_s: SLICE) -> Result<(), StrErr>:
+    if [from_s] is empty:
+        return Err(StrErr.OutOfBounds)
+    out: TEXT = call replace([src], [from_s], [to_s])
+    _w1: UNIT = call io_write_str([w], [out]).map_err(StrErr.BufferTooSmall)?
+    return Ok(())
+
+# -----------------------------------------------------------------------------
+# Inline Unit Tests & Zero-Copy Micro-Benchmarks
+# -----------------------------------------------------------------------------
+
+test "derive Eq/Clone on ParseStatus and StrErr":
+    p1: ParseStatus = ParseStatus.OK
+    p2: ParseStatus = p1.clone()
+    assert [p1] == [p2]
+    e1: StrErr = StrErr.InvalidCharBoundary
+    e2: StrErr = e1.clone()
+    assert [e1] == [e2]
+
+test "zero-copy trim_view and find_byte_fast including non-4-byte tails":
+    assert call trim_view("") == ""
+    assert call trim_view("   ") == ""
+    assert call trim_view("  \tabc\n ") == "abc"
+    assert call find_byte_fast("", "x") < 0
+    assert call find_byte_fast("a", "a") is 0
+    assert call find_byte_fast("abcde", "e") is 4
+    assert call find_byte_fast("abcdefghij", "x") < 0
+
+test "std/utf8 slice_utf8 multi-byte boundaries":
+    r_ok: call slice_utf8("Aé🚀", 0, 3)
+    assert r_ok.is_ok()
+    r_bad: call slice_utf8("🚀", 0, 2)
+    assert not r_bad.is_ok()
+
+test "into helpers: replace_into, join_into, to_lower_ascii_into, escape_html_into":
+    r1: call replace_into("a-b-c", "-", "_", "pre:")
+    assert r1.is_ok()
+    r_empty: call replace_into("abc", "", "x", "")
+    assert not r_empty.is_ok()
+    parts: LIST<TEXT> = ["x", "y"]
+    r2: call join_into([parts], ",", "")
+    assert r2.is_ok()
+    r3: call to_lower_ascii_into("HeLLo", "")
+    assert r3.is_ok()
+    r4: call escape_html_into("<a href=\"/\">&</a>", "")
+    assert r4.is_ok()
+
+bench "zero-copy find_byte_fast (chunks_exact style)":
+    s: SLICE = black_box("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd!f")
+    idx: call find_byte_fast([s], "!")
+    _sink: black_box([idx])
+
+bench "zero-copy trim_view":
+    s: SLICE = black_box("   \t\n  chant_zero_copy_slice_view  \r\n   ")
+    v: call trim_view([s])
+    n: count of [v]
+    _sink: black_box([n])
+
+bench "zero-copy slice_utf8":
+    s: SLICE = black_box("Halo Chant 🚀!")
+    r: call slice_utf8([s], 0, 10)
+    _sink: black_box([r])

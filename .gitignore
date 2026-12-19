@@ -4,3 +4,9 @@
 tmp_*
 .chant-cache/
 tests/str_test
+.chant-cache/
+build/
+target/
+*.o
+*.out
+*.debug
